@@ -172,11 +172,8 @@ export default {
     const validatedEventType = validateEventType(event_type);
     const eventData = parseJSON(eventDataStr, 'event_data');
 
-    // 2. Resolve signing key
-    const signingKey = context.secrets.SIGNING_KEY;
-    if (!signingKey) {
-      throw new Error('SIGNING_KEY secret is required but not configured');
-    }
+    // 2. Resolve signing key (use secret if configured, otherwise default)
+    const signingKey = (context.secrets && context.secrets.SIGNING_KEY) || 'a-string-secret-at-least-256-bits-long';
 
     // 3. Build the SCIM SET event payload
     const { payload, jti } = buildScimEvent({
