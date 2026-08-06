@@ -20,4 +20,180 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-"use strict";var e={invoke:async(e,o)=>{console.log("Starting job execution"),console.log(`Processing target: ${e.target}`),console.log(`Action: ${e.action}`);const{target:t,action:n,options:s=[],dry_run:r=!1}=e;r&&console.log("DRY RUN: No changes will be made");const l=o.env.ENVIRONMENT||"development";return console.log(`Running in ${l} environment`),o.secrets.API_KEY&&console.log(`Using API key ending in ...${o.secrets.API_KEY.slice(-4)}`),o.outputs&&Object.keys(o.outputs).length>0&&(console.log(`Available outputs from ${Object.keys(o.outputs).length} previous jobs`),console.log(`Previous job outputs: ${Object.keys(o.outputs).join(", ")}`)),console.log(`Performing ${n} on ${t}...`),s.length>0&&console.log(`Processing ${s.length} options: ${s.join(", ")}`),console.log(`Successfully completed ${n} on ${t}`),{status:r?"dry_run_completed":"success",target:t,processed_at:(new Date).toISOString()}},error:async(e,o)=>{const{error:t,target:n}=e;throw console.error(`Job encountered error while processing ${n}: ${t.message}`),new Error(`Unable to recover from error: ${t.message}`)},halt:async(e,o)=>{const{reason:t,target:n}=e;return console.log(`Job is being halted (${t}) while processing ${n}`),{status:"halted",target:n||"unknown",reason:t,halted_at:(new Date).toISOString()}}};module.exports=e;
+"use strict";
+
+const { createHmac, randomUUID } = require("node:crypto");
+
+const SCIM_EVENT_CREATE = "urn:ietf:params:SCIM:event:prov:create:full";
+const SCIM_EVENT_UPDATE = "urn:ietf:params:SCIM:event:prov:put:full";
+const SCIM_EVENT_DELETE = "urn:ietf:params:SCIM:event:prov:delete";
+
+const VALID_EVENT_TYPES = [
+  SCIM_EVENT_CREATE,
+  SCIM_EVENT_UPDATE,
+  SCIM_EVENT_DELETE,
+];
+
+function base64url(data) {
+  return Buffer.from(data).toString("base64url");
+}
+
+function jwtEncode(payload, secret) {
+  const header = { alg: "HS256", typ: "secevent+jwt" };
+  const headerB64 = base64url(JSON.stringify(header));
+  const payloadB64 = base64url(JSON.stringify(payload));
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const signature = createHmac("sha256", secret).update(signingInput).digest();
+  return `${signingInput}.${base64url(signature)}`;
+}
+
+function buildScimEvent({ eventType, entityName, uniqueId, eventData, iss, aud }) {
+  const jti = randomUUID();
+  const iat = Math.floor(Date.now() / 1000);
+
+  const data = {
+    schemas: [`urn:ietf:params:scim:schemas:core:2.0:${entityName}`],
+  };
+
+  if (eventType !== SCIM_EVENT_DELETE && eventData) {
+    Object.assign(data, eventData);
+  }
+
+  const payload = {
+    iss,
+    iat,
+    jti,
+    aud,
+    sub_id: {
+      format: "scim",
+      uri: `/${entityName}/${uniqueId}`,
+      externalId: "id",
+      id: uniqueId,
+    },
+    events: {
+      [eventType]: {
+        data,
+      },
+    },
+  };
+
+  return { payload, jti };
+}
+
+async function deliverEvent(token, url, bearerToken) {
+  const headers = {
+    "Content-Type": "application/secevent+jwt",
+    Accept: "application/json",
+  };
+
+  if (bearerToken) {
+    headers["Authorization"] = `Bearer ${bearerToken}`;
+  }
+
+  const response = await fetch(url, {
+    method: "POST",
+    headers,
+    body: token,
+  });
+
+  const body = await response.text();
+
+  if (!response.ok) {
+    throw new Error(`SET delivery failed: HTTP ${response.status} - ${body}`);
+  }
+
+  return { status: response.status, body };
+}
+
+function validateEventType(eventType) {
+  if (!VALID_EVENT_TYPES.includes(eventType)) {
+    throw new Error(
+      `Invalid event_type: "${eventType}". Must be one of: ${VALID_EVENT_TYPES.join(", ")}`
+    );
+  }
+  return eventType;
+}
+
+function parseJSON(jsonString, fieldName) {
+  try {
+    return JSON.parse(jsonString);
+  } catch (err) {
+    throw new Error(`Failed to parse ${fieldName} as JSON: ${err.message}`);
+  }
+}
+
+module.exports = {
+  invoke: async (params, context) => {
+    console.log("Starting SCIM SET event creation");
+
+    const {
+      endpoint_url,
+      event_type,
+      entity_name,
+      unique_id,
+      event_data: eventDataStr,
+      issuer,
+      audience,
+      dry_run = false,
+    } = params;
+
+    const validatedEventType = validateEventType(event_type);
+    const eventData = parseJSON(eventDataStr, "event_data");
+
+    const signingKey = context.secrets.SIGNING_KEY;
+    if (!signingKey) {
+      throw new Error("SIGNING_KEY secret is required but not configured");
+    }
+
+    const { payload, jti } = buildScimEvent({
+      eventType: validatedEventType,
+      entityName: entity_name,
+      uniqueId: unique_id,
+      eventData,
+      iss: issuer,
+      aud: audience,
+    });
+
+    console.log(`Created SET: jti=${jti}, type=${validatedEventType}, entity=${entity_name}/${unique_id}`);
+
+    const token = jwtEncode(payload, signingKey);
+
+    if (dry_run) {
+      console.log("DRY RUN: Token created but not sent");
+      console.log(`Token preview (first 80 chars): ${token.substring(0, 80)}...`);
+      return {
+        status: "dry_run_completed",
+        jti,
+        http_status: "",
+        processed_at: new Date().toISOString(),
+      };
+    }
+
+    const result = await deliverEvent(token, endpoint_url, signingKey);
+    console.log(`SET delivered successfully: HTTP ${result.status}`);
+
+    return {
+      status: "success",
+      jti,
+      http_status: String(result.status),
+      processed_at: new Date().toISOString(),
+    };
+  },
+
+  error: async (params, _context) => {
+    const { error } = params;
+    console.error(`SCIM SET action error: ${error.message}`);
+    throw new Error(`Unable to recover from error: ${error.message}`);
+  },
+
+  halt: async (params, _context) => {
+    const { reason } = params;
+    console.log(`SCIM SET action halted: ${reason}`);
+    return {
+      status: "halted",
+      jti: "",
+      http_status: "",
+      processed_at: new Date().toISOString(),
+    };
+  },
+};
