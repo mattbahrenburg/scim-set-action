@@ -141,6 +141,7 @@ module.exports = {
     const eventData = parseJSON(eventDataStr, "event_data");
 
     const signingKey = (context.secrets && context.secrets.SIGNING_KEY) || "a-string-secret-at-least-256-bits-long";
+    const bearerToken = (context.secrets && context.secrets.BEARER_AUTH_TOKEN) || signingKey;
 
     const { payload, jti } = buildScimEvent({
       eventType: validatedEventType,
@@ -166,7 +167,7 @@ module.exports = {
       };
     }
 
-    const result = await deliverEvent(token, endpoint_url, signingKey);
+    const result = await deliverEvent(token, endpoint_url, bearerToken);
     console.log(`SET delivered successfully: HTTP ${result.status}`);
 
     return {

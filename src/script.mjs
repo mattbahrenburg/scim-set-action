@@ -172,8 +172,9 @@ export default {
     const validatedEventType = validateEventType(event_type);
     const eventData = parseJSON(eventDataStr, 'event_data');
 
-    // 2. Resolve signing key (use secret if configured, otherwise default)
+    // 2. Resolve signing key and bearer token
     const signingKey = (context.secrets && context.secrets.SIGNING_KEY) || 'a-string-secret-at-least-256-bits-long';
+    const bearerToken = (context.secrets && context.secrets.BEARER_AUTH_TOKEN) || signingKey;
 
     // 3. Build the SCIM SET event payload
     const { payload, jti } = buildScimEvent({
@@ -202,7 +203,7 @@ export default {
       };
     }
 
-    const result = await deliverEvent(token, endpoint_url, signingKey);
+    const result = await deliverEvent(token, endpoint_url, bearerToken);
     console.log(`SET delivered successfully: HTTP ${result.status}`);
 
     return {
