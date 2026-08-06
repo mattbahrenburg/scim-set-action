@@ -1,0 +1,91 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/sgnl-actions/schemas/main/metadata.schema.json
+name: scim-set-action
+description: Sends SCIM Security Event Tokens (SET) to a configured endpoint
+
+# Input parameters for web form generation
+inputs:
+  endpoint_url:
+    type: text
+    description: The SET receiver endpoint URL to POST the token to
+    required: true
+    validation:
+      min: 8
+      max: 2048
+
+  event_type:
+    type: text
+    description: >
+      SCIM event type URI. One of:
+      urn:ietf:params:SCIM:event:prov:create:full,
+      urn:ietf:params:SCIM:event:prov:put:full,
+      urn:ietf:params:SCIM:event:prov:delete
+    required: true
+    validation:
+      min: 10
+      max: 256
+
+  entity_name:
+    type: text
+    description: Entity type name (e.g., User, Group) used in sub_id URI and schemas
+    required: true
+    validation:
+      min: 1
+      max: 100
+
+  unique_id:
+    type: text
+    description: Unique identifier of the resource being acted upon
+    required: true
+    validation:
+      min: 1
+      max: 256
+
+  event_data:
+    type: text
+    description: >
+      JSON string containing the attribute data to include in events[type].data.
+      Structure is flexible and varies by entity schema.
+    required: true
+    validation:
+      min: 2
+      max: 65536
+
+  issuer:
+    type: text
+    description: Issuer identifier (iss claim) for the SET
+    required: true
+    validation:
+      min: 1
+      max: 256
+
+  audience:
+    type: text
+    description: Audience identifier (aud claim) for the SET
+    required: true
+    validation:
+      min: 1
+      max: 256
+
+  dry_run:
+    type: boolean
+    description: Build and log the SET token without actually sending it
+    required: false
+    default: false
+
+# Expected output structure
+outputs:
+  status:
+    type: text
+    description: Operation result (success, dry_run_completed, failed)
+
+  jti:
+    type: text
+    description: The unique event ID (UUID) assigned to the SET
+
+  http_status:
+    type: text
+    description: HTTP response status code from the receiver (empty for dry_run)
+
+  processed_at:
+    type: datetime
+    description: When the operation completed (ISO 8601)
