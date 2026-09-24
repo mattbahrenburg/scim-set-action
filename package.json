@@ -31,7 +31,7 @@
     "generate-license-file": "^4.1.1",
     "@sgnl-actions/validate": "github:sgnl-actions/validate#1392b07e0c1563e729d68d2eec328ee8e03e0783",
     "eslint": "^10.0.1",
-    "jest": "^30.4.2",
+    "jest": "^30.5.2",
     "rollup": "^4.59.0"
   },
   "overrides": {
